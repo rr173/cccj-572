@@ -141,3 +141,63 @@ Reference
    :param tuple maxshape:
        The source dataset is resizable up to this shape. Use None for
        axes you want to be unlimited.
+
+
+Relocating and verifying virtual datasets
+-----------------------------------------
+
+When an observation matrix built from virtual datasets is moved to a new
+archive, simply copying the file holding the root virtual dataset is not
+enough: the mappings still refer to the original source paths by absolute
+name.  Two helpers cover moving the matrix and then checking the result.
+They only support fixed-size, 1-D or 2-D 32-bit signed integer datasets.
+
+.. function:: relocate_virtual_dataset(root_file, root_dataset, path_map, target_file)
+
+   Rebuild a virtual dataset (including any nested virtual layers, in the
+   same file or other files) into *target_file*, redirecting every terminal
+   leaf dataset from its old absolute file path to a new one.
+
+   :param str root_file: File containing the existing root virtual dataset.
+   :param str root_dataset: Path of the root virtual dataset inside it.
+   :param dict path_map: Mapping from each leaf file's old absolute path to
+     its new absolute path.  Leaf files in different directories may share a
+     name; they are distinguished by their absolute paths.
+   :param str target_file: Product file to write.  It is replaced atomically
+     only after the whole relocation succeeds, so an existing product is left
+     untouched on any error.
+   :raises RelocationError: if an index file is truncated, references form a
+     cycle, a selection is not a legal regular hyperslab, target selections
+     overlap, a leaf path is missing from *path_map*, or a dataset has an
+     unsupported type or size.
+
+   The product keeps the root dataset's path, shape and dtype, and preserves
+   the fill value of every virtual layer.  Once the old files are removed and
+   the new leaf files are in place, ordinary ``h5py`` reads return the correct
+   observations and fill values at the original coordinates.
+
+.. function:: verify_window(product_file, dataset, window)
+
+   Read one contiguous window (a slice for a 1-D dataset, a pair of slices for
+   a 2-D dataset) and tell the three kinds of position apart.
+
+   :return: a :class:`WindowReport` with:
+
+     * ``values`` -- the observation values for the window,
+     * ``status`` -- a :class:`ReadStatus` per position:
+       :data:`ReadStatus.SOURCE` for a value read from a leaf dataset (a real
+       value equal to a fill value is still reported as a source value),
+       :data:`ReadStatus.EMPTY` for a position with no mapping at the layer
+       where resolution stops (the layer's fill value is delivered), and
+       :data:`ReadStatus.ERROR` for a position whose source could not be read,
+     * ``issues`` -- a list of :class:`ReadIssue` objects giving the affected
+       matrix coordinates, the new file and dataset names, and the reason
+       (missing file, truncation, failed data block checksum, ...).
+
+   Readable observations in the same window are still delivered even when good
+   and bad data blocks come from the same physical dataset.  Repeated calls are
+   independent, so another window can be checked in the same process, and the
+   same window re-checked after a broken file has been replaced by a complete
+   one.  Verification only needs the product file and the source files at
+   their new locations.
+

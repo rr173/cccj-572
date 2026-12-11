@@ -76,6 +76,7 @@ from ._hl.vds_relocate import (
     relocate_virtual_dataset,
     verify_window,
 )
+from ._hl.elevation import ElevationArchive, InvalidTileError
 
 from ._selector import MultiBlockSlice
 from .h5 import get_config

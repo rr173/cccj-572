@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "labws"
+version = "0.1.0"
+description = "本地实验记录工作区: 两列 int32 数据的原子更正、MVCC 视图、持久快照与崩溃可恢复的历史整理"
+requires-python = ">=3.9"
+dependencies = [
+    "h5py>=3.8",
+    "numpy>=1.23",
+]
+
+[tool.setuptools]
+packages = ["labws"]

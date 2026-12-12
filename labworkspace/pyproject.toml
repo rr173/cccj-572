@@ -14,3 +14,10 @@ dependencies = [
 
 [tool.setuptools]
 packages = ["labws"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+# 测试脚本同时提供 main() 与 test_* 包装, 可直接 `python tests/test_xxx.py`
+# 运行; 这里仅声明收集规则, 不继承上层 h5py 仓库的 required_plugins。
+addopts = ""

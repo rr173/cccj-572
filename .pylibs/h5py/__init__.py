@@ -68,15 +68,6 @@ from ._hl.dataset import Dataset
 from ._hl.datatype import Datatype
 from ._hl.attrs import AttributeManager
 from ._hl.vds import VirtualSource, VirtualLayout
-from ._hl.vds_relocate import (
-    ReadIssue,
-    ReadStatus,
-    RelocationError,
-    WindowReport,
-    relocate_virtual_dataset,
-    verify_window,
-)
-from ._hl.elevation import ElevationArchive, InvalidTileError
 
 from ._selector import MultiBlockSlice
 from .h5 import get_config

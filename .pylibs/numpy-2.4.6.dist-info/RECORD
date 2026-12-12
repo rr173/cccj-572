@@ -1,8 +1,9 @@
-../../bin/f2py,sha256=Eje00emRfCPR_xF1pIFyRTBpyUUUYR5SdWd5Yi6CicY,164
-../../bin/numpy-config,sha256=2b2zTAWDabaCTWZuYm70N8pL3tDokwx-_H9ZgsMe0WU,164
+../../bin/f2py,sha256=iCixvkViUlstDurWZTc3tw3CgitunTEnlY-Ua84dU1w,171
+../../bin/numpy-config,sha256=Yy9aHpD04vO9ixieq9024soIge7Jn5Muv0gYiM_ZA4I,171
 numpy-2.4.6.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
 numpy-2.4.6.dist-info/METADATA,sha256=sILFLMvjuIC64XfDUXG1LtbJR_OtceN2Lycj9gpBHeA,6608
 numpy-2.4.6.dist-info/RECORD,,
+numpy-2.4.6.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
 numpy-2.4.6.dist-info/WHEEL,sha256=0k-XbnzlIttvoouTVqS5igzC3_g2SiMBxIP-1EBcy-Q,138
 numpy-2.4.6.dist-info/entry_points.txt,sha256=7Cb63gyL2sIRpsHdADpl6xaIW5JTlUI-k_yqEVr0BSw,220
 numpy-2.4.6.dist-info/licenses/LICENSE.txt,sha256=SGAIPKoN4qwyksqYvQdL2PRdizJiTjex5wokC_9h5Ig,46794

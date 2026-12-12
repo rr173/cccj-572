@@ -67,9 +67,14 @@ def _fault(point: str) -> None:
     """测试用故障注入点。
 
     环境变量 LABWS_FAULT=<point> 时在该点以 os._exit(42) 退出,
-    模拟写进程在任意中间状态崩溃。
+    模拟写进程在任意中间状态崩溃。也支持逗号分隔的多个点
+    (LABWS_FAULT=a,b), 便于一次运行覆盖同一条提交路径上的多个注入点。
     """
-    if os.environ.get("LABWS_FAULT") == point:
+    marks = os.environ.get("LABWS_FAULT", "")
+    if not marks:
+        return
+    active = {m.strip() for m in marks.split(",") if m.strip()}
+    if point in active:
         os._exit(42)
 
 
@@ -419,6 +424,26 @@ def read_version(workdir: str, version: int, lo: int, hi: int) -> Tuple[np.ndarr
     return _materialize_retry(workdir, version, lo, hi)
 
 
+def _is_missing_file_error(exc: OSError) -> bool:
+    """判断打开数据文件的 OSError 是否属于“文件瞬间不可达”的 RCU 竞争。
+
+    常规情况 h5py 把 ENOENT 包成 ``OSError(errno=2)``; 但 HDF5 在 stat
+    失败的某些路径上会抛出 errno 为 None、消息含
+    “can't retrieve stat info / No such file” 的 OSError, 同样应重试。
+    """
+    if exc.errno == errno.ENOENT:
+        return True
+    if exc.errno is None:
+        msg = str(exc).lower()
+        return (
+            "no such file" in msg
+            or "can't retrieve stat info" in msg
+            or "cannot retrieve stat info" in msg
+            or "unable to stat" in msg
+        )
+    return False
+
+
 def _materialize_retry(
     workdir: str, version: int, lo: int, hi: int, attempts: int = 64
 ) -> Tuple[np.ndarray, np.ndarray]:
@@ -438,8 +463,8 @@ def _materialize_retry(
         try:
             return _materialize(workdir, manifest, version, lo, hi)
         except OSError as exc:
-            # h5py 把 ENOENT 包成 OSError(errno=2); 其他错误直接上抛。
-            if exc.errno != errno.ENOENT:
+            # 文件在清单切换/回收窗口瞬间不可达 -> 重读清单重试; 其他错误上抛。
+            if not _is_missing_file_error(exc):
                 raise
             last = exc
             time.sleep(0.002 * (1 + i // 8))
@@ -598,6 +623,12 @@ class Writer:
                         os.unlink(p)
             _fsync_dir(vdir)
 
+        # 4. 分支/会审子系统的崩溃残留 (未发布分支目录、孤儿分支分段、
+        #    失效分支视图注册、原子写临时文件)。延迟导入避免循环依赖。
+        from . import branch as _branch
+
+        _branch.recover_branches(workdir)
+
     # -- 更正 -------------------------------------------------------------- #
 
     @property
@@ -665,12 +696,122 @@ class Writer:
             raise WorkspaceError("Writer 已关闭")
         release_snapshot(self._workdir, sid)
 
+    # -- 试改分支与会审合并 (详见 labws.branch) --------------------------- #
+
+    def create_branch(
+        self,
+        snapshot: Optional[str] = None,
+        version: Optional[int] = None,
+        name: Optional[str] = None,
+    ):
+        """从已保存的主线快照 (或显式主线版本) 建立试改分支。
+
+        分支携带独立版本号与私有更正, 试改不影响主线; 分支的共同版本在
+        分支目录内自包含保存并被整理保留集钉住, 释放源快照后仍可重开。
+        """
+        from . import branch as _branch
+
+        return _branch.writer_create_branch(
+            self, snapshot=snapshot, version=version, name=name
+        )
+
+    def open_branch(self, branch_id: str):
+        """重开一个已存在的分支句柄 (与本写进程共享写锁)。"""
+        from . import branch as _branch
+
+        return _branch.Branch(self._workdir, branch_id, writer=self)
+
+    def list_branches(self) -> Dict[str, dict]:
+        from . import branch as _branch
+
+        return _branch.list_branches(self._workdir)
+
+    def branch_correct(
+        self,
+        branch_id: str,
+        lo: int,
+        hi: int,
+        values_a: np.ndarray,
+        values_b: np.ndarray,
+    ) -> int:
+        """在指定分支上原子更正区间, 返回分支本地新版本号。"""
+        from . import branch as _branch
+
+        return _branch.writer_branch_correct(
+            self, branch_id, lo, hi, values_a, values_b
+        )
+
+    def open_branch_view(self, branch_id: str, version: Optional[int] = None):
+        """打开分支固定版本的只读视图。"""
+        from . import branch as _branch
+
+        return _branch.open_branch_view(self._workdir, branch_id, version)
+
+    def submit_branch_review(self, branch_id: str):
+        """提交分支会审: 封存分支最后一版并生成会审单。
+
+        对已封存分支再次调用即为同一封存分支按当前主线重新出单。
+        """
+        from . import branch as _branch
+
+        return _branch.writer_submit_review(self, branch_id)
+
+    # 别名
+    create_review = submit_branch_review
+    submit_review = submit_branch_review
+    create_trial_branch = create_branch
+    new_branch = create_branch
+    branch_from_snapshot = create_branch
+
+    def resolve_review(self, review_id: str, decisions=None, **kwargs):
+        """落盘会审单的逐行裁决。"""
+        from . import branch as _branch
+
+        rec = _branch.resolve_review(
+            self._workdir, review_id, decisions, **kwargs
+        )
+        return _branch.ReviewOrder(self._workdir, rec, writer=self)
+
+    resolve_conflicts = resolve_review
+
+    def confirm_review(self, review_id: str, decisions=None, **kwargs) -> int:
+        """确认会审单: 冲突全部裁决且主线单内行未变时, 整单原子并入主线。
+
+        返回合并产生的主线版本号; 同一单号重复确认 (含崩溃重开后) 幂等
+        返回原合并版本, 不会再写一版。
+        """
+        from . import branch as _branch
+
+        return _branch.writer_confirm_review(
+            self, review_id, decisions, **kwargs
+        )
+
+    merge_review = confirm_review
+    approve_review = confirm_review
+    confirm = confirm_review
+
+    def get_review(self, review_id: str):
+        """凭单号取回会审单归档 (三对值/裁决/合并版本)。"""
+        from . import branch as _branch
+
+        rec = _branch.load_review_record(self._workdir, review_id)
+        return _branch.ReviewOrder(self._workdir, rec, writer=self)
+
+    def list_reviews(self, branch_id: Optional[str] = None):
+        from . import branch as _branch
+
+        return _branch.list_reviews(self._workdir, branch_id)
+
     # -- 整理 -------------------------------------------------------------- #
 
     def _retained_versions(self, manifest: dict) -> set:
         retained = {0, int(manifest["head"])}
         retained.update(_snapshot_versions(self._workdir))
         retained.update(v for v in _live_view_versions(self._workdir) if v >= 0)
+        # 试改分支的共同版本与未结案会审单的合并计划版本也必须保留。
+        from . import branch as _branch
+
+        retained.update(_branch.extra_retained_versions(self._workdir))
         return {v for v in retained if v <= int(manifest["head"])}
 
     def _build_coalesced(
@@ -739,11 +880,22 @@ class Writer:
                 if v != 0 and v not in co_paths:
                     self._build_coalesced(manifest, v, co_paths)
 
+            # 保留会审合并在清单条目上的溯源标记 (review 单号), 使整理后
+            # 崩溃重开仍能凭单号识别“合并已生效”并幂等补结案。
+            review_markers = {
+                int(e["version"]): e.get("review")
+                for e in manifest["plan"]
+                if e.get("review")
+            }
+
             new_plan: List[dict] = []
             # 保留集中的版本 (除 v0) 一律用合并文件物化
             for v in sorted(retained):
                 if v != 0:
-                    new_plan.append({"version": v, "path": co_paths[v]})
+                    entry = {"version": v, "path": co_paths[v]}
+                    if review_markers.get(v):
+                        entry["review"] = review_markers[v]
+                    new_plan.append(entry)
             # cut 之后新提交、又不在保留集里的更正, 原 delta 原样保留
             for entry in manifest["plan"]:
                 v = int(entry["version"])
